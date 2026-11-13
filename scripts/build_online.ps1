@@ -2,11 +2,13 @@ param(
  [Parameter(Mandatory=$true)][string]$GekkoPath,
  [Parameter(Mandatory=$true)][string]$AutoPunchPath,
  [Parameter(Mandatory=$true)][string]$ImGuiPath,
- [string]$NativeBuild
+ [string]$NativeBuild,
+ [string]$OutputDirectory
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$out=Join-Path $root 'online-build'
+if(!$OutputDirectory){$OutputDirectory=Join-Path $root 'online-build'}
+$out=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 $GekkoPath=(Resolve-Path $GekkoPath).Path;$AutoPunchPath=(Resolve-Path $AutoPunchPath).Path;$ImGuiPath=(Resolve-Path $ImGuiPath).Path
 foreach($pair in @(@($GekkoPath,'9da2363d7c5a68cc77f8dfe2da7cf51d3afe3bee'),@($AutoPunchPath,'db0b962a8bed74179997e755e851f99e885a10d1'))){
@@ -56,6 +58,8 @@ if($LASTEXITCODE){throw 'Online tests failed'}
 if($LASTEXITCODE){throw 'Online chat tests failed'}
 & (Join-Path $out 'test_online_ready.exe')
 if($LASTEXITCODE){throw 'Online ready-check tests failed'}
+& (Join-Path $out 'test_online_selection.exe')
+if($LASTEXITCODE){throw 'Online selection tests failed'}
 
 $catalogInfo=[Diagnostics.ProcessStartInfo]::new((Join-Path $out 'BaldrVSLauncherOnline.exe'),'--verify-catalogs')
 $catalogInfo.UseShellExecute=$false;$catalogInfo.CreateNoWindow=$true

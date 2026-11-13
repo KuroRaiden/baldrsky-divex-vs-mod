@@ -1,6 +1,7 @@
 #pragma once
 #include "online_protocol.h"
 #include "online_ready.h"
+#include "online_selection.h"
 #include <deque>
 #include <mutex>
 #include <memory>
@@ -27,36 +28,67 @@ inline bool valid_chat_text(const std::string& text){
 }
 enum class ChatDelivery {Pending,Delivered,Failed};
 struct ChatLine {uint32_t id;unsigned player;bool local;std::string text;ChatDelivery delivery;bool system=false;};
-struct ChatSnapshot {bool connected=false;unsigned player=0;uint64_t revision=0;std::vector<ChatLine> lines;std::string localName,peerName;ReadySnapshot ready;};
+struct ChatSnapshot {bool connected=false;unsigned player=0;uint64_t revision=0;std::vector<ChatLine> lines;std::string localName,peerName;ReadySnapshot ready;SelectionSnapshot selection;};
 class ChatMailbox {
  struct Pending {uint32_t id;std::string text;uint64_t sent=0;bool attempted=false;};
  mutable std::mutex mutex_;bool connected_=false;unsigned player_;uint32_t next_=1,expected_=1;
  uint64_t revision_=0;std::deque<Pending> outgoing_;std::deque<ChatLine> history_;
  std::string localName_,peerName_;
- ReadyCheck ready_;uint32_t nextSystem_=1;
+ ReadyCheck ready_;SelectionSync selection_;uint32_t nextSystem_=1;
  void trim(){while(history_.size()>chat_history_limit)history_.pop_front();}
  void system_line(unsigned player,const std::string& text){history_.push_back({nextSystem_++,player,player==player_,text,ChatDelivery::Delivered,true});trim();revision_++;}
+ void selection_context(){
+  auto before=ready_.snapshot();
+  if(ready_.context(selection_.context())&&connected_&&(before.localReady||before.peerReady||before.starting))
+   system_line(player_,"Match setup changed. Both players must ready again.");
+ }
 public:
- explicit ChatMailbox(unsigned player=0,std::string name="Player"):player_(player),localName_(std::move(name)),ready_(player){}
+ explicit ChatMailbox(unsigned player=0,std::string name="Player"):player_(player),localName_(std::move(name)),ready_(player),selection_(player){selection_context();}
  void peer_name(const std::string& name){std::lock_guard<std::mutex> lock(mutex_);if(peerName_!=name){peerName_=name;revision_++;}}
  void connected(bool connected){
   std::lock_guard<std::mutex> lock(mutex_);if(connected_==connected)return;
-  connected_=connected;ready_.connected(connected);revision_++;
+  connected_=connected;ready_.connected(connected);selection_.connected(connected);selection_context();revision_++;
   if(!connected){for(auto& line:history_)if(line.local&&line.delivery==ChatDelivery::Pending)line.delivery=ChatDelivery::Failed;outgoing_.clear();}
  }
- bool set_ready(bool value){
-  std::lock_guard<std::mutex> lock(mutex_);if(!ready_.set_ready(value))return false;
+ void selection_validator(std::function<bool(const PlayerSelection&)> validator){std::lock_guard<std::mutex> lock(mutex_);selection_.validator(std::move(validator));}
+ // Return true for an accepted selection, including an unchanged selection.
+ // Only the local owner can be edited; received choices never touch profiles.
+ bool choose(const PlayerSelection& choice,bool requireConnected=false){
+  std::lock_guard<std::mutex> lock(mutex_);auto ready=ready_.snapshot();
+  if((requireConnected&&!connected_)||ready.starting||ready.started||!choice.valid())return false;
+  if(choice==selection_.snapshot().players[player_])return true;
+  if(!selection_.choose(choice))return false;selection_context();revision_++;return true;
+ }
+ bool shared_settings(const SharedSelection& shared){
+  std::lock_guard<std::mutex> lock(mutex_);auto ready=ready_.snapshot();
+  if(player_!=0||ready.starting||ready.started||!shared.valid())return false;
+  if(shared==selection_.snapshot().shared)return true;
+  if(!selection_.set_shared(shared))return false;selection_context();revision_++;return true;
+ }
+ bool set_ready(bool value,const std::array<uint32_t,2>& shownVersions){
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto current=selection_.snapshot();
+  if(shownVersions!=current.versions||(value&&!current.synchronized))return false;
+  if(!ready_.set_ready(value))return false;
   system_line(player_,localName_+(value?" is ready.":" is not ready."));return true;
  }
  std::optional<ControlPacket> receive_lobby(Kind kind,const uint8_t* data,size_t size){
-  std::lock_guard<std::mutex> lock(mutex_);auto before=ready_.snapshot();auto version=ready_.revision();
+  std::lock_guard<std::mutex> lock(mutex_);
+  if(kind==Kind::Selection||kind==Kind::SelectionAck){
+   auto version=selection_.revision();auto reply=selection_.receive(kind,data,size);
+   if(version!=selection_.revision()){selection_context();revision_++;}return reply;
+  }
+  if(!selection_.snapshot().peerKnown)return {};
+  auto before=ready_.snapshot();auto version=ready_.revision();
   auto reply=ready_.receive(kind,data,size);auto after=ready_.snapshot();
   if(after.peerVersion!=before.peerVersion)system_line(1-player_,peerName_+(after.peerReady?" is ready.":" is not ready."));
-  if(!before.started&&after.started)system_line(player_,"Both players are ready. Starting the netplay test.");
+  if(!before.started&&after.started){selection_.freeze();system_line(player_,"Both players are ready. Starting the netplay test.");}
   if(version!=ready_.revision())revision_++;return reply;
  }
  std::optional<ControlPacket> next_lobby_packet(uint64_t now){
-  std::lock_guard<std::mutex> lock(mutex_);auto version=ready_.revision();auto packet=ready_.next_packet(now);
+  std::lock_guard<std::mutex> lock(mutex_);auto selectionVersion=selection_.revision();auto selectionPacket=selection_.next_packet(now);
+  if(selectionVersion!=selection_.revision())revision_++;if(selectionPacket)return selectionPacket;
+  auto version=ready_.revision();auto packet=ready_.next_packet(now);
   if(version!=ready_.revision())revision_++;return packet;
  }
  bool send_text(const std::string& text){
@@ -84,7 +116,7 @@ public:
   outgoing_.pop_front();for(auto& line:history_)if(!line.system&&line.local&&line.id==id){line.delivery=ChatDelivery::Delivered;break;}revision_++;
  }
  ChatSnapshot snapshot()const{
-  std::lock_guard<std::mutex> lock(mutex_);return {connected_,player_,revision_,{history_.begin(),history_.end()},localName_,peerName_,ready_.snapshot()};
+  std::lock_guard<std::mutex> lock(mutex_);return {connected_,player_,revision_,{history_.begin(),history_.end()},localName_,peerName_,ready_.snapshot(),selection_.snapshot()};
  }
 };
 }

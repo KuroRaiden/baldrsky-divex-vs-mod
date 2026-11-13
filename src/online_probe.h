@@ -46,13 +46,15 @@ inline ProbeProgress run_probe(const ProbeOptions& options,std::atomic_bool& can
   transport.poll();transport.discard_results();if(!transport.error().empty()){result.message=transport.error();result.done=true;return result;}Sleep(2);
  }
  if(cancel||!transport.ready()){result.message=cancel?"Connection cancelled.":"No matching peer replied. Check address, port and room key.";result.done=true;return result;}
- publish("Connected. Both players must check Ready to start the netplay test.");
+ publish("Connected. Review the match setup and check Ready to start the test.");
  while(!cancel&&!transport.disconnected()&&transport.error().empty()&&!chat->snapshot().ready.started){
   transport.poll();transport.discard_results();if(update)update(result);Sleep(20);
  }
  if(cancel||transport.disconnected()||!transport.error().empty()){
-  result.done=true;publish(cancel?"Disconnected before start.":"The peer disconnected before both players were ready.");transport.send(Kind::Bye);return result;
+  result.done=true;publish(cancel?"Disconnected before start.":"The peer disconnected before both players were ready.");transport.leave();return result;
  }
+ const auto agreed=chat->snapshot().selection;
+ const uint32_t agreedSeed=agreed.shared.seed;
  GekkoSession* session=nullptr;
  if(!gekko_create(&session,GekkoGameSession)){result.message="Could not create the GekkoNet session.";result.done=true;return result;}
  struct Cleanup{GekkoSession** s;~Cleanup(){gekko_destroy(s);}} cleanup{&session};
@@ -64,7 +66,7 @@ inline ProbeProgress run_probe(const ProbeOptions& options,std::atomic_bool& can
   result.message="GekkoNet could not assign both player slots.";result.done=true;return result;
  }
  gekko_set_local_delay(session,options.role,2);
- ProbeState state,checkpoint;state.rng=options.match.seed;unsigned nextFrame=0;bool failed=false,hasCheckpoint=false;
+ ProbeState state,checkpoint;state.rng=agreedSeed;unsigned nextFrame=0;bool failed=false,hasCheckpoint=false;
  publish("Both players ready. Running the rollback connection test...");begin=GetTickCount64();
  auto nextTick=std::chrono::steady_clock::now();
  while(!cancel&&nextFrame<options.frames+16&&GetTickCount64()-begin<35000){
@@ -92,7 +94,7 @@ inline ProbeProgress run_probe(const ProbeOptions& options,std::atomic_bool& can
  }
  // Stop submitting test buttons before the finish so both simulations converge
  // beyond the prediction window. Confirm the exact same final frame and checksum.
- ProbeState expected;expected.rng=options.match.seed;
+ ProbeState expected;expected.rng=agreedSeed;
  for(unsigned f=0;f<options.frames;f++){Input in[2]={f<2?Input{}:probe_input(0,f-2),f<2?Input{}:probe_input(1,f-2)};expected.advance(in);}
  if(!failed&&!cancel&&nextFrame==options.frames+16&&hasCheckpoint){
   // Sixteen neutral frames beyond the checkpoint exceed the eight-frame
@@ -117,6 +119,6 @@ inline ProbeProgress run_probe(const ProbeOptions& options,std::atomic_bool& can
  }else{
   result.done=true;publish(cancel?"Connection test cancelled.":result.success?"Connection test passed. Native game rollback is still in development.":"Connection test failed or timed out; combat was not started.");
  }
- transport.send(Kind::Bye);return result;
+ transport.leave();return result;
 }
 }

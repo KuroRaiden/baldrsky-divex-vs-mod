@@ -171,6 +171,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR arguments, int)
     // Main loop
     bool done = false;
     static std::future<void> startup;
+#ifdef VS_ONLINE
+    std::weak_ptr<online::ChatMailbox> lastPaintedRoom;
+    std::array<uint32_t,2> lastPaintedVersions={};
+#endif
     while (!done)
     {
         // Poll and handle messages (inputs, window resize, etc.)
@@ -218,24 +222,89 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR arguments, int)
 #endif
         ImGui::SetNextWindowSize(ImVec2(setupWidth,io.DisplaySize.y));
         ImGui::Begin("VS Setup",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove);
-        static int p1=0,p2=1,stage=0;
+        static int localP1=0,localP2=1,localStage=0;
+        int p1=localP1,p2=localP2,stage=localStage;
+#ifdef VS_NATIVE_START
+        static int localTrack=0,localPreset=0;
+        int track=localTrack,preset=localPreset;
+        const char* presets[]={"FT2","FT3","FT5","Unlimited"};
+        const unsigned targets[]={2,3,5,0};
+#endif
+#ifdef VS_ONLINE
+        auto displayedRoom=online_chat;
+        auto onlineView=displayedRoom->snapshot();
+        bool onlineRoom=online_room_active();
+        bool onlineLocked=onlineView.ready.starting||onlineView.ready.started;
+        if(onlineRoom){
+         p1=online_choice_index(mechas,onlineView.selection.players[0].mecha);p2=online_choice_index(mechas,onlineView.selection.players[1].mecha);
+         stage=online_choice_index(stages,onlineView.selection.shared.stage);track=online_choice_index(music,onlineView.selection.shared.music);
+         for(int i=0;i<4;i++)if(targets[i]==onlineView.selection.shared.target)preset=i;
+        }
+        bool sharedReadOnly=onlineRoom&&onlineView.player==1;
+        const int previousMecha=onlineView.player?p2:p1;
+        const int previousStage=stage,previousTrack=track,previousPreset=preset;
+#endif
         ImGui::SetCursorPos(ImVec2(42*main_scale,42*main_scale));
         ImGui::BeginGroup();ImGui::TextUnformatted("1P MEKA SELECT");
         ImGui::SetNextItemWidth(240*main_scale);
+#ifdef VS_ONLINE
+        online_mecha_combo("##p1",p1,0,onlineView,onlineRoom);
+#else
         choice_combo("##p1",p1,mechas);
+#endif
 #ifdef VS_NATIVE_START
-        ImGui::BeginDisabled(startup.valid()||battle||equipment_catalog.empty());
-        if(ImGui::Button("1P Equipment",ImVec2(240*main_scale,0)))open_equipment_editor(0,mechas[p1].id);
+#ifdef VS_ONLINE
+        if(onlineRoom&&onlineView.player!=0){
+         ImGui::BeginDisabled(!onlineView.selection.peerKnown);if(ImGui::Button("View 1P Equipment",ImVec2(240*main_scale,0)))online_open_equipment_view(0);ImGui::EndDisabled();
+        }else{
+#endif
+        ImGui::BeginDisabled(startup.valid()||battle||mechas.empty()||equipment_catalog.empty()
+#ifdef VS_ONLINE
+            ||(onlineRoom&&(!onlineView.connected||onlineLocked))
+#endif
+        );
+        if(ImGui::Button("1P Equipment",ImVec2(240*main_scale,0))){
+#ifdef VS_ONLINE
+         online_open_equipment_editor(0,mechas[p1].id,onlineRoom);
+#else
+         open_equipment_editor(0,mechas[p1].id);
+#endif
+        }
         ImGui::EndDisabled();
+#ifdef VS_ONLINE
+        }
+#endif
 #endif
         ImGui::EndGroup();
         ImGui::SameLine(340*main_scale);ImGui::BeginGroup();
         ImGui::TextUnformatted("2P MEKA SELECT");ImGui::SetNextItemWidth(240*main_scale);
+#ifdef VS_ONLINE
+        online_mecha_combo("##p2",p2,1,onlineView,onlineRoom);
+#else
         choice_combo("##p2",p2,mechas);
+#endif
 #ifdef VS_NATIVE_START
-        ImGui::BeginDisabled(startup.valid()||battle||equipment_catalog.empty());
-        if(ImGui::Button("2P Equipment",ImVec2(240*main_scale,0)))open_equipment_editor(1,mechas[p2].id);
+#ifdef VS_ONLINE
+        if(onlineRoom&&onlineView.player!=1){
+         ImGui::BeginDisabled(!onlineView.selection.peerKnown);if(ImGui::Button("View 2P Equipment",ImVec2(240*main_scale,0)))online_open_equipment_view(1);ImGui::EndDisabled();
+        }else{
+#endif
+        ImGui::BeginDisabled(startup.valid()||battle||mechas.empty()||equipment_catalog.empty()
+#ifdef VS_ONLINE
+            ||(onlineRoom&&(!onlineView.connected||onlineLocked))
+#endif
+        );
+        if(ImGui::Button("2P Equipment",ImVec2(240*main_scale,0))){
+#ifdef VS_ONLINE
+         online_open_equipment_editor(1,mechas[p2].id,onlineRoom);
+#else
+         open_equipment_editor(1,mechas[p2].id);
+#endif
+        }
         ImGui::EndDisabled();
+#ifdef VS_ONLINE
+        }
+#endif
 #endif
         ImGui::EndGroup();
         ImGui::SetCursorPos(ImVec2(
@@ -245,21 +314,61 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR arguments, int)
           200
 #endif
           *main_scale,155*main_scale));
+#ifdef VS_ONLINE
+        ImGui::BeginDisabled(onlineRoom&&(onlineView.player!=0||onlineLocked));
+#endif
         ImGui::BeginGroup();ImGui::TextUnformatted("STAGE SELECT");ImGui::SetNextItemWidth(240*main_scale);
-        choice_combo("##stage",stage,stages);ImGui::EndGroup();
+#ifdef VS_ONLINE
+        if(sharedReadOnly)online_readonly_choice("##stage",onlineView.selection.peerKnown?online_choice_label(stages,onlineView.selection.shared.stage):"Waiting for the host...");
+        else
+#endif
+        choice_combo("##stage",stage,stages);
+        ImGui::EndGroup();
 #ifdef VS_NATIVE_START
-        static int track=0,preset=0;
         ImGui::SameLine(340*main_scale);ImGui::BeginGroup();
         ImGui::TextUnformatted("MUSIC");ImGui::SetNextItemWidth(240*main_scale);
-        choice_combo("##music",track,music);ImGui::EndGroup();
-        const char* presets[]={"FT2","FT3","FT5","Unlimited"};
-        const unsigned targets[]={2,3,5,0};
+#ifdef VS_ONLINE
+        if(sharedReadOnly)online_readonly_choice("##music",onlineView.selection.peerKnown?online_choice_label(music,onlineView.selection.shared.music):"Waiting for the host...");
+        else
+#endif
+        choice_combo("##music",track,music);
+        ImGui::EndGroup();
         ImGui::SetCursorPos(ImVec2(200*main_scale,240*main_scale));
         ImGui::BeginGroup();ImGui::TextUnformatted("MATCH SET");ImGui::SetNextItemWidth(240*main_scale);
-        ImGui::Combo("##set",&preset,presets,4);ImGui::EndGroup();
+#ifdef VS_ONLINE
+        if(sharedReadOnly)online_readonly_choice("##set",onlineView.selection.peerKnown?presets[preset]:"Waiting for the host...");
+        else
+#endif
+        ImGui::Combo("##set",&preset,presets,4);
+        ImGui::EndGroup();
+#ifdef VS_ONLINE
+        ImGui::EndDisabled();
+        if(onlineRoom){
+         int selectedMecha=onlineView.player?p2:p1;
+         if(selectedMecha!=previousMecha&&!mechas.empty())online_chat->choose(online_player_selection(mechas[selectedMecha].id));
+         bool sharedChanged=stage!=previousStage||track!=previousTrack||preset!=previousPreset;
+         if(sharedChanged&&onlineView.player==0&&!stages.empty()&&!music.empty()){
+          auto shared=onlineView.selection.shared;
+          shared.stage=stages[stage].id;
+          shared.target=targets[preset];
+          shared.music=music[track].id;
+          online_chat->shared_settings(shared);
+         }
+        }
+#endif
         ImGui::SetCursorPos(ImVec2(240*main_scale,325*main_scale));
 #else
         ImGui::SetCursorPos(ImVec2(240*main_scale,240*main_scale));
+#endif
+#ifdef VS_ONLINE
+        if(!onlineRoom){
+#endif
+         localP1=p1;localP2=p2;localStage=stage;
+#ifdef VS_NATIVE_START
+         localTrack=track;localPreset=preset;
+#endif
+#ifdef VS_ONLINE
+        }
 #endif
         ImGui::BeginDisabled(startup.valid() || battle || mechas.empty() || stages.empty()
 #ifdef VS_ONLINE
@@ -318,14 +427,17 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR arguments, int)
           startup=std::async(std::launch::async,[]{VSEquipmentConfig scan;scan.catalogOnly=1;start_battle(0,1,1,0,0xffffffffu,&scan);});
          }ImGui::EndDisabled();
         }
-        equipment_editor(main_scale);
 #ifdef VS_ONLINE
-        online_panel(main_scale);
+        equipment_editor(main_scale,online_equipment_editable(onlineView),online_equipment_commit);online_equipment_view(main_scale);
+        online_panel(main_scale,mechas.empty()?0:mechas[p1].id,mechas.empty()?1:mechas[p2].id,stages.empty()?1:stages[stage].id,targets[preset],music.empty()?0xffffffffu:music[track].id,startup.valid()||battle);
+#else
+        equipment_editor(main_scale);
 #endif
 #endif
         ImGui::End();
 #ifdef VS_ONLINE
-        online_chat_panel(main_scale,setupWidth+8*main_scale,chatWidth);
+        online_chat_panel(main_scale,setupWidth+8*main_scale,chatWidth,lastPaintedRoom.lock(),lastPaintedVersions,
+                          displayedRoom,onlineView.selection.versions);
 #endif
         // Rendering
         ImGui::Render();
@@ -336,6 +448,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR arguments, int)
 
         // Present
         HRESULT hr = g_pSwapChain->Present(1, 0);   // Present with vsync
+#ifdef VS_ONLINE
+        if(hr==S_OK){
+         lastPaintedRoom=displayedRoom;
+         lastPaintedVersions=onlineView.selection.versions;
+        }
+#endif
         //HRESULT hr = g_pSwapChain->Present(0, 0); // Present without vsync
         g_SwapChainOccluded = (hr == DXGI_STATUS_OCCLUDED);
     }

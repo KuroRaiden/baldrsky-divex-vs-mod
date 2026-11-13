@@ -18,8 +18,12 @@ int main(int argc,char** argv){
   }
   options.match=connection_test_manifest();
   auto chat=std::make_shared<ChatMailbox>(options.role,options.playerName);
+  PlayerSelection selected;selected.mecha=options.role?3:2;selected.resolved=true;selected.catalog[0]=1;selected.equipment[0]=30+options.role;assert(chat->choose(selected));
+  SharedSelection proposed;proposed.stage=options.role?7:3;proposed.target=options.role?5:3;proposed.music=options.role?25:12;proposed.seed=options.role?0xdeadbeefu:0x1234abcdu;
+  if(options.role==0)assert(chat->shared_settings(proposed));else assert(!chat->shared_settings(proposed));
   std::atomic_bool cancel=false;bool early=false,late=false;uint64_t completeAt=0;
-  uint64_t connectedAt=0;unsigned readyStage=0;bool gateHeld=false,started=false;
+  uint64_t connectedAt=0;
+  bool initiallyReady=false,guestChanged=false,rechecked=false,gateHeld=false,started=false,selectionVerified=false;
   auto verifyChat=[&](){
    if(!chat)return false;auto snapshot=chat->snapshot();if(snapshot.localName!=options.playerName||snapshot.peerName!=(options.role?"Test Host":"Test Guest"))return false;unsigned delivered=0,received=0;
    for(auto& line:snapshot.lines){
@@ -37,27 +41,50 @@ int main(int argc,char** argv){
   auto update=[&](const ProbeProgress& progress){
    auto snapshot=chat->snapshot();
    if(snapshot.connected){
+    if(snapshot.selection.synchronized){
+     const auto& selection=snapshot.selection;
+     bool updated=selection.players[1].mecha==4;
+     assert(selection.players[0].mecha==2&&(updated||selection.players[1].mecha==3));
+     assert(selection.players[0].resolved&&selection.players[1].resolved);
+     assert(selection.players[0].equipment[0]==30&&selection.players[1].equipment[0]==(updated?32u:31u));
+     assert(selection.shared.stage==3&&selection.shared.target==3&&selection.shared.music==12&&selection.shared.seed==0x1234abcdu);
+     selectionVerified|=updated;
+     if(snapshot.ready.started)assert(updated&&rechecked);
+    }
     if(!connectedAt)connectedAt=GetTickCount64();auto elapsed=GetTickCount64()-connectedAt;
     if(!snapshot.ready.started){assert(!progress.frame);if(elapsed>=1000)gateHeld=true;}else started=true;
-    bool canChange=!snapshot.ready.pending&&!snapshot.ready.starting&&!snapshot.ready.started;
+    bool canChange=snapshot.selection.synchronized&&!snapshot.ready.pending&&!snapshot.ready.starting&&!snapshot.ready.started;
     if(canChange&&options.role==0){
-     if(readyStage==0&&elapsed>=100&&chat->set_ready(true))readyStage=1;
-     else if(readyStage==1&&elapsed>=450&&chat->set_ready(false))readyStage=2;
-     else if(readyStage==2&&elapsed>=850&&chat->set_ready(true))readyStage=3;
-    }else if(canChange&&options.role==1&&readyStage==0&&elapsed>=1700&&snapshot.ready.peerVersion>=3&&chat->set_ready(true))readyStage=1;
+     if(!initiallyReady)initiallyReady=chat->set_ready(true,snapshot.selection.versions);
+     else if(!rechecked&&snapshot.selection.players[1].mecha==4){
+      assert(!snapshot.ready.localReady&&!snapshot.ready.peerReady);
+      rechecked=chat->set_ready(true,snapshot.selection.versions);
+     }
+    }else if(canChange&&options.role==1&&snapshot.ready.peerReady){
+     if(!guestChanged){
+      selected.mecha=4;
+      selected.equipment[0]=32;
+      guestChanged=chat->choose(selected);
+     }else if(!rechecked&&elapsed>=1700){
+      assert(!snapshot.ready.localReady);
+      rechecked=chat->set_ready(true,snapshot.selection.versions);
+     }
+    }
    }
    if(chatTest&&snapshot.connected&&!early){early=true;chat->send_text("Hello from P"+std::to_string(options.role+1));chat->send_text(std::string(512,char('a'+options.role)));}
    if(progress.message=="Connection test passed. Player chat connected."&&!late){late=true;chat->send_text("After the test: 100% ### from P"+std::to_string(options.role+1));}
    if(late&&verifyChat()){if(!completeAt)completeAt=GetTickCount64();else if(GetTickCount64()-completeAt>1000)cancel=true;}
   };
   auto result=run_probe(options,cancel,update,chat);
-  unsigned hostReady=0,hostOff=0,guestReady=0,startNotices=0;
+  printf("SELECTION %s: independent mechas/loadouts and host-owned stage/rules/music/seed agree before start.\n",selectionVerified?"PASS":"FAIL");result.success&=selectionVerified;
+  unsigned hostReady=0,setupChanges=0,guestReady=0,startNotices=0;
   for(auto& line:chat->snapshot().lines)if(line.system){
-   hostReady+=line.text=="Test Host is ready.";hostOff+=line.text=="Test Host is not ready.";
+   hostReady+=line.text=="Test Host is ready.";setupChanges+=line.text=="Match setup changed. Both players must ready again.";
    guestReady+=line.text=="Test Guest is ready.";startNotices+=line.text=="Both players are ready. Starting the netplay test.";
   }
-  bool readyGood=gateHeld&&started&&readyStage==(options.role?1u:3u)&&hostReady==2&&hostOff==1&&guestReady==1&&startNotices==1;
-  printf("READY %s: lobby held at frame zero, host unready/re-ready, both checks required and five unique status notices.\n",readyGood?"PASS":"FAIL");result.success&=readyGood;
+  bool readyGood=gateHeld&&started&&rechecked&&(options.role?guestChanged:initiallyReady)
+      &&hostReady==2&&setupChanges==1&&guestReady==1&&startNotices==1;
+  printf("READY %s: guest changed mecha and equipment after host readied; host readied again before either peer advanced.\n",readyGood?"PASS":"FAIL");result.success&=readyGood;
   if(chatTest){bool good=late&&verifyChat();printf("CHAT %s: three messages each direction, including a 512-byte message and post-test chat.\n",good?"PASS":"FAIL");
    if(!good){printf("late=%d\n",late);for(auto& line:chat->snapshot().lines)if(!line.system)printf("local=%d delivery=%d bytes=%u\n",line.local,int(line.delivery),unsigned(line.text.size()));}result.success&=good;}
   printf("%s frames=%u rollbacks=%u ping=%.1f\n",result.message.c_str(),result.frame,result.rollbacks,result.ping);return result.success?0:1;

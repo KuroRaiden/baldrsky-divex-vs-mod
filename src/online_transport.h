@@ -62,6 +62,13 @@ public:
   if(socket_==INVALID_SOCKET||!pinned_)return false;auto packet=envelope(kind,role_,token_,bytes,n);if(packet.empty())return false;
   return sendto(socket_,(const char*)packet.data(),int(packet.size()),0,(sockaddr*)&peer_,sizeof(peer_))==int(packet.size());
  }
+ void leave(){
+  if(!pinned_||left_)return;
+  for(int attempt=0;attempt<3;attempt++){
+   if(attempt)Sleep(35);
+   send(Kind::Bye);
+  }
+ }
  void poll(){
   // Gekko frees each returned result. Only the vector of pointers is ours.
   // Control-only polls call discard_results() below before polling again.
@@ -84,8 +91,8 @@ public:
     else ack_=true;continue;
    }
    if(!ready())continue;lastReceive_=now;
-   if(packet.kind==Kind::Bye){left_=true;continue;}
-   if(packet.kind==Kind::Ready||packet.kind==Kind::ReadyAck||packet.kind==Kind::Start||packet.kind==Kind::StartAck){
+   if(packet.kind==Kind::Bye){left_=true;break;}
+   if(packet.kind==Kind::Ready||packet.kind==Kind::ReadyAck||packet.kind==Kind::Start||packet.kind==Kind::StartAck||packet.kind==Kind::Selection||packet.kind==Kind::SelectionAck){
     if(chat_){auto reply=chat_->receive_lobby(packet.kind,packet.data,packet.size);if(reply)send(reply->kind,reply->bytes.data(),reply->bytes.size());}continue;
    }
    if(packet.kind==Kind::Chat){

@@ -1,15 +1,20 @@
 #pragma once
+#include <functional>
 static int equipment_editor_player=-1;
+static unsigned equipment_editor_display_player=0;
 static unsigned equipment_editor_mecha=0;
 static EquipmentSlots equipment_draft;
 static char equipment_preset_name[65]={};
 static std::string equipment_description;
-static void open_equipment_editor(unsigned player,unsigned mecha){
+static std::string equipment_notice;
+static void open_equipment_editor(unsigned player,unsigned mecha,unsigned displayPlayer=2){
  equipment_editor_player=(int)player;equipment_editor_mecha=mecha;
+ equipment_editor_display_player=displayPlayer<2?displayPlayer:player;
  equipment_draft=equipment_profiles.get(player,mecha,equipment_catalog);equipment_description.clear();equipment_preset_name[0]=0;
+ equipment_notice.clear();
  ImGui::OpenPopup("Equipment");
 }
-static void equipment_editor(float scale){
+static void equipment_editor(float scale,bool editable=true,const std::function<bool(unsigned,unsigned,const EquipmentSlots&)>& commit={}){
  ImGui::SetNextWindowSize(ImVec2(590*scale,420*scale),ImGuiCond_Always);
  if(!ImGui::BeginPopupModal("Equipment",nullptr,ImGuiWindowFlags_NoResize))return;
  auto found=equipment_catalog.find(equipment_editor_mecha);
@@ -17,7 +22,9 @@ static void equipment_editor(float scale){
  auto& mecha=found->second;
  std::string label="Mecha "+std::to_string(equipment_editor_mecha);
  for(auto& choice:mechas)if(choice.id==equipment_editor_mecha)label=choice.label;
- ImGui::Text("%uP — %s",equipment_editor_player+1,label.c_str());
+ ImGui::Text("%uP — %s",equipment_editor_display_player+1,label.c_str());
+ if(!editable)ImGui::TextUnformatted("This match setup is locked. Close this editor to continue.");
+ ImGui::BeginDisabled(!editable);
  ImGui::TextUnformatted("Choosing an equipped move moves it to this slot.");
  if(ImGui::BeginTable("loadout",3,ImGuiTableFlags_ScrollY|ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerH,ImVec2(0,205*scale))){
   ImGui::TableSetupColumn("Button",ImGuiTableColumnFlags_WidthFixed,50*scale);
@@ -46,7 +53,10 @@ static void equipment_editor(float scale){
    ImGui::PopID();
   }ImGui::EndTable();
  }
- ImGui::BeginChild("description",ImVec2(0,42*scale));ImGui::TextWrapped("%s",equipment_description.empty()?"Hover a move to read its original game description.":equipment_description.c_str());ImGui::EndChild();
+ ImGui::BeginChild("description",ImVec2(0,42*scale));
+ const char* description=equipment_description.empty()?"Hover a move to read its original game description.":equipment_description.c_str();
+ ImGui::TextWrapped("%s",equipment_notice.empty()?description:equipment_notice.c_str());
+ ImGui::EndChild();
  ImGui::SetNextItemWidth(200*scale);
  if(ImGui::BeginCombo("##presets","Load a saved preset")){
   for(unsigned i=0;i<equipment_profiles.presets.size();i++){
@@ -68,9 +78,15 @@ static void equipment_editor(float scale){
  ImGui::SameLine();
  if(ImGui::Button("Apply")){
   if(equipment_valid(mecha,equipment_draft)){
-   equipment_profiles.active[{(unsigned)equipment_editor_player,equipment_editor_mecha}]=equipment_draft;
-   if(save_equipment_profiles()){status="Equipment saved for this player and mecha.";ImGui::CloseCurrentPopup();}else status="Could not save equipment.";
+   if(commit&&!commit((unsigned)equipment_editor_player,equipment_editor_mecha,equipment_draft))equipment_notice="The lobby changed or ended. Close this editor to continue.";
+   else{
+    equipment_profiles.active[{(unsigned)equipment_editor_player,equipment_editor_mecha}]=equipment_draft;
+    if(save_equipment_profiles()){
+     status="Equipment saved for this player and mecha.";
+     ImGui::CloseCurrentPopup();
+    }else equipment_notice="Equipment updated. Could not save it to disk.";
+   }
   }
  }
- ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+ ImGui::EndDisabled();ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
 }

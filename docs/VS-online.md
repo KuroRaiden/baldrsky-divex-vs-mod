@@ -1,6 +1,6 @@
 # Online VS development
 
-Work is isolated on the `online-vs` branch. The current public release remains the working local VS launcher. **This is a connection/replay research build, not playable online combat.**
+The `online-vs` branch is a connection, lobby and replay research preview. **Native online combat remains in development.**
 
 ## Current implementation
 
@@ -8,31 +8,37 @@ The online launcher retains the existing mecha, equipment, stage, music and set 
 
 Internet code creation retrieves the host's public IPv4 address over HTTPS from `api.ipify.org`. Discovery runs off the UI thread and has request timeouts. Advanced allows a manual advertised IPv4 override or LAN address. Two peers behind one NAT may need the LAN address override if that router cannot hairpin. IPv6-only connections and a matchmaking/relay fallback are not implemented. AutoPunch's own service is used for NAT traversal; public address discovery is not a gameplay relay.
 
-The connection/chat test runs without game files or an equipment catalog. Its bounded handshake checks the wire/input schema, opposite player roles, room key, endpoint and fixed test-simulation manifest before GekkoNet receives test packets. The selected mechas, stage and loadouts do not affect this standalone simulation and need not match. A future native battle bridge must agree on the actual game/plugin hashes, catalog, seed and both players' settings/loadouts before combat; a compile-time gate prevents enabling native combat through the current test manifest.
+The lobby and connection test work with the embedded roster and an optional equipment catalog. The handshake checks the wire/input schema, opposite player roles, room key, endpoint and fixed test-simulation manifest. After the handshake, both peers exchange their lobby selections and acknowledge the agreed setup before GekkoNet receives test inputs. The standalone simulation uses generated inputs and the agreed host seed. Mechas, loadouts, stage, set and music are included in the lobby agreement. A future native battle bridge must also verify the actual game/plugin hashes and matching catalogs before combat.
 
 The connection test uses real UDP and the actual GekkoNet session API, with an eight-frame prediction window, two-frame local input delay, complete save/load requests and desync checks. Its simulation is a small standalone deterministic test model. It never reads or writes native combat through predicted inputs. Both peers must match each other's final checkpoint and the expected replay checksum. A successful connection therefore does not claim native game rollback works. Online Start Battle stays disabled until a verified native bridge exists; turning off Online setup retains local startup behavior.
 
 ## Cloud PC setup and player names
 
-**Online preview downloads are paused following a Microsoft Defender report on the cloud PC.** See the [investigation and exact hashes](VS-antivirus-review.md). The setup notes below describe the reported build; use should remain on hold pending review. Close any older online launcher, extract the entire ZIP into a writable folder and run `BaldrVSLauncherOnline.exe` from that folder. The cloud computer does not automatically receive local workspace files. This package is a development preview on the `online-vs` branch; it does not replace the public stable local-VS release.
+**Online preview binary distribution remains paused.** The Microsoft Defender report and its hashes refer to the earlier wire-v4 archive from commit `bd50419`. The setup below describes wire v5 for local builds from source. [Investigation and exact hashes](VS-antivirus-review.md)
 
 The online EXE embeds the 99 mecha names, 220 stage names and 92 music names, with TSV copies also included in the ZIP. Online controls appear even if external catalogs are absent. This fixes the earlier cloud-PC startup that showed only "Roster unavailable" and hid the connection controls. No original game executable, assets or equipment-description catalog is distributed in this preview. Local game startup still requires a separately installed compatible native build; native online battles remain disabled.
 
 Enter **PLAYER NAME** before hosting or joining. Names allow 1–24 printable UTF-8 characters (up to 96 bytes), trim outer spaces, and save to `BaldrVS-player-name.txt` beside the launcher when leaving the field or connecting. If the folder cannot be written, the name remains usable for that session and a notice explains the save failure. This local profile is ignored by Git and excluded from the package. Names are exchanged during the handshake, shown above the peer's chat and attached to messages with P1/P2 labels. A name cannot change during an active connection. Display names are self-chosen labels, not verified identities.
 
-One player selects Create link code / Host and shares the code; the other enters it and selects Join with link code. Leave AutoPunch enabled for an Internet test. The same wire version is required on both PCs. An October 24 user screenshot shows the local and Shadow PC launchers both passing the connection test and exchanging named chat messages with AutoPunch active. This is evidence for that two-PC connection/chat setup; native online combat and broader router coverage remain unverified.
+One player selects Create link code / Host and shares the code. The other enters it and selects Join with link code. Leave AutoPunch enabled for an Internet test. **Both peers need wire v5.** The link-code format remains `BALDR1`, but earlier wire versions cannot join this lobby. The October 24 local and Shadow PC trial covered the earlier connection/chat build with AutoPunch active.
+
+AutoPunch is enabled by default when `BaldrAutoPunch.dll` is beside the launcher. Both players use their own copy of the helper. To host a direct connection with AutoPunch disabled, enter the host IPv4 address under Advanced. For a retry after a stalled disconnect, end the old session on both launchers and have the host create a fresh link code.
+
+## Mecha selection and shared settings
+
+The host edits P1's mecha and equipment. The joining player edits P2's. Both launchers display the peer's mecha and a read-only equipment view. Each player uses their own local 1P equipment presets, regardless of their online role. When the equipment catalog is available, the launcher exchanges explicit move IDs and a catalog digest. Use **Load equipment catalog** in local setup before connecting to edit equipment. With the embedded roster alone, both players can choose mechas and run the connection test with equipment unresolved.
+
+The host selects the shared stage, set rules and music and supplies the seed. The joining player sees the host's settings. Any change to a mecha, loadout or shared setting clears both Ready checks. Your Ready checkbox becomes available after your launcher receives the peer's choices and confirms yours arrived.
 
 ## Ready check
 
 Connecting opens a lobby with chat. The synchronization test stays at frame zero until **both players check Ready (you)** in their own chat pane. A read-only **Peer ready** check shows the other player's state. Players can uncheck before start; the control briefly locks while a ready change is being acknowledged and locks once startup is committed. Each accepted change posts a named system message, such as "Kou is ready." or "Kou is not ready.", in both chat histories. Both peers also receive one start notice. Readiness clears on disconnect and every new connection.
 
-Ready changes use a separate sequenced control channel with acknowledgements and 250 ms retries, so a full chat queue cannot block the ready gate. The host proposes start for the exact two current ready revisions; the guest validates that pair and acknowledges it. A delayed proposal cannot start a lobby after the guest unchecks. Lost start acknowledgements are retried without duplicate notices. Lobby control packets pass the same room/role/endpoint checks as chat. Both-ready starts the current standalone netplay test; it does not enable the unfinished native battle bridge.
+Selection and Ready updates use sequenced control packets with acknowledgements and 250 ms retries, independent of chat delivery. The host proposes start for the current selections, shared settings and both Ready revisions. The guest verifies that setup before acknowledging. A newer selection invalidates an earlier proposal. Once start is agreed, both launchers lock the setup and run the standalone connection test. Lost start acknowledgements are retried without duplicate notices. Lobby control packets pass the same room, role and endpoint checks as chat.
 
-## Planned native controller routing and mecha selection
+## Planned native controller routing
 
 Each PC will capture its own locally configured **1P controller bindings**. Host input maps to match P1; the joining player's local 1P input maps to match P2. A guest does not need a second controller or local 2P bindings. Capture and routing belong at the native combat-input boundary, preserving held buttons and pressed-edge history. Launcher navigation remains mouse/keyboard only. The current standalone test does not capture real controller input; this routing is a requirement for the native bridge, not an implemented gameplay feature.
-
-Each player will own their mecha and equipment selection. The host controls P1's selection, the guest controls P2's, and the host selects the shared stage, set rules and seed. Both launchers show the agreed choices on the same roster. A selection change invalidates both Ready checks. The future native handshake must validate the actual game/plugin and move catalog, exchange canonical mecha/move IDs and explicit loadouts, and bind the start agreement to that exact selection revision. The current fixed probe manifest cannot be used to start a native battle. This selection exchange is planned, not present in the connection-test build.
 
 ## Starting local VS on a second PC
 
@@ -42,9 +48,9 @@ The online preview deliberately disables **Start Battle** while **Online setup**
 
 The ImGui player-chat pane sits beside the match controls. After peers connect with a link code, either player can type a message and press Enter or Send. Messages show the sender's display name and P1/P2 label, wrap in a scrollable history, and display pending or failed delivery. The transcript follows new messages when already near its bottom. It retains the most recent 100 lines in memory and resets for a new connection; no chat log is written to disk.
 
-Chat uses separate control packets on the existing peer socket, outside Gekko input/state events. Each direction uses ordered sequence numbers, acknowledgements and 250 ms retries; duplicates are acknowledged without appearing twice. Messages allow up to 512 UTF-8 bytes and eight pending sends. Invalid/truncated UTF-8, control characters and oversized messages are rejected. Text is rendered through ImGui's plain-text API. Incoming packets still require the existing room/role/endpoint handshake. The wire protocol is now version 4 for the ready/start controls, so both players need this build; the link-code format remains BALDR1.
+Chat uses separate control packets on the existing peer socket, outside Gekko input/state events. Each direction uses ordered sequence numbers, acknowledgements and 250 ms retries; duplicates are acknowledged without appearing twice. Messages allow up to 512 UTF-8 bytes and eight pending sends. Invalid/truncated UTF-8, control characters and oversized messages are rejected. Text is rendered through ImGui's plain-text API. Incoming packets still require the existing room/role/endpoint handshake.
 
-After the synchronization test passes, the GUI keeps the peer connection open for chat until Disconnect, peer departure, timeout or launcher close. Hosts wait for the invited player until cancelled. The connection test does not start native combat. Unit tests cover validation, loss/retries, duplicate/out-of-order handling, queue/history bounds and disconnection. Real two-peer tests send three messages each direction, including a maximum-size message and a message after test completion. Direct and AutoPunch tests with 60 ms delay, 20 ms jitter and 5% loss pass without duplicate transcript entries. Run `scripts/test_online_peers.ps1 -Chat` or add `-Chat -AutoPunch -LagMs 60 -JitterMs 20 -LossPercent 5` for that integration check.
+After the synchronization test passes, the GUI keeps the peer connection open for chat until Disconnect, peer departure, timeout or launcher close. Hosts wait for the invited player until cancelled. Unit tests cover validation, retries, duplicate and out-of-order handling, queue/history bounds and disconnection. With `-Chat`, the two-peer test sends three messages each direction, including a maximum-size message and a message after test completion.
 
 ## Dependencies
 
@@ -85,15 +91,27 @@ Next engine work: capture and replay both real human input streams; expose a saf
 
 ## Build and tests
 
-Ready-check verification: `test_online_ready.exe` covers the one-ready gate, unchecking, stale/reordered revisions, malformed controls, lost ready/start acknowledgements, disconnect reset and exactly-once chat notices. It also checks that a normal chat acknowledgement updates its own message when a system notice has the same numeric ID. Two-peer direct and AutoPunch tests with 60 ms delay, 20 ms jitter and 5% loss passed: the lobby remained at frame zero before both checks, the host unchecked/rechecked, both peers saw five unique status notices, and three chat messages in each direction were delivered, including a 512-byte message and post-test chat. The launcher UI was visually checked without game files: ready controls are disabled offline, the online-battle limitation is visible, and switching to local setup names the missing native pair.
+`test_online_selection.exe` covers ownership, selection validation, retries, stale packets and frozen setups. `test_online_ready.exe` covers the one-ready gate, unchecking, selection changes clearing both Ready checks, stale controls, lost ready/start acknowledgements, disconnect reset and exactly-once chat notices. It also checks that a normal chat acknowledgement updates its own message when a system notice has the same numeric ID.
 
 Clone the dependency repositories at the revisions above. AutoPunch's Detours submodule URL uses SSH upstream; it can be overridden to `https://github.com/microsoft/Detours.git` before initializing. No global Git configuration change is needed.
 
-Run `scripts/build_online.ps1` with `-GekkoPath`, `-AutoPunchPath`, `-ImGuiPath` and `-NativeBuild` pointing to the verified existing local native build. Requires Visual Studio 2022 C++ tools, CMake and Git. Output is `online-build/`; it is ignored by Git. Roster, stage and music name lists are embedded from `data/`. Native files staged for local development are not part of the connection/chat preview.
+The build requires Visual Studio 2022 C++ tools, CMake and Git. From the repository root in the current workspace, use a separate output directory for the lobby build. `-NativeBuild` points to the verified existing local native build. Adjust the dependency paths for a different checkout layout.
 
-Run `scripts/package_online.ps1` after a successful build. Its explicit whitelist includes the online EXE, AutoPunch helper, four dependency licenses, three name lists, instructions and SHA-256 manifest. It excludes game binaries, the native combat plugin, equipment data, local profiles, chat history and diagnostics. The generated ZIP can be copied to another PC without a local game installation for connection/chat testing.
+```powershell
+.\scripts\build_online.ps1 `
+  -GekkoPath '..\..\work\GekkoNet' `
+  -AutoPunchPath '..\..\work\autopunch' `
+  -ImGuiPath '..\..\work\imgui' `
+  -NativeBuild '..\baldrsky-divex-vs-mod\launcher-native' `
+  -OutputDirectory '.\online-selection-build'
 
-The build runs `test_online.exe`: wire bounds, 20,000 malformed-packet samples, room/version rejection, match changes, endpoint validation, link-code round trips/typos/truncation and 600 actual Gekko stress frames with 591 loads. Chat tests cover UTF-8 names, name lengths, profile stream save/reload and name display snapshots. An EXE startup check (`--verify-catalogs`) verifies all 99/220/92 embedded lists without external TSV files. A separate clean-folder UI test confirmed populated dropdowns, online controls and profile save/reload without game files. `scripts/test_online_peers.ps1` starts two local peers with different names, joins through one code and verifies their final checkpoints; `-Chat` also checks exchanged names and messages. Add `-AutoPunch` to load the requested traversal helper in both peers. AutoPunch/name/chat loopback tests with 60 ms delay, 20 ms jitter and 5% loss pass. This verifies helper compatibility, not router traversal.
+.\scripts\test_online_peers.ps1 -BuildDirectory '.\online-selection-build' -Chat
+.\scripts\test_online_peers.ps1 -BuildDirectory '.\online-selection-build' -Chat -LagMs 60 -JitterMs 20 -LossPercent 5
+```
+
+The build and peer-test scripts default to `online-build/`. Git ignores both output directories. Roster, stage and music names are embedded from `data/`. The `scripts/package_online.ps1` whitelist limits the preview to the launcher, helper, dependency licenses, three name lists, instructions and SHA-256 manifest.
+
+The build runs `test_online.exe` for wire bounds, 20,000 malformed-packet samples, room/version rejection, endpoint validation, link codes and a 600-frame Gekko stress test. Chat tests cover UTF-8 names, profile save/reload and name display. The launcher startup check (`--verify-catalogs`) verifies all three embedded lists. The peer test starts two local peers with different names, mechas and loadouts. The guest changes its selection after the host readies. The test verifies the host readies again and both peers agree on the shared settings and final simulation checkpoint. Add `-AutoPunch` to load the traversal helper in both peers during the loopback test.
 
 For reproducible impaired UDP tests, use `-LagMs 60 -JitterMs 20 -LossPercent 5`. The test-only Python proxy affects only loopback ports 24764/24765 through 24766, includes 2% duplication and natural jitter reordering, and exits after the test. Both peers passed at 60 ms one-way delay, 20 ms jitter, 5% loss and 2% duplication after fixing completion-packet retransmission. It does not modify the operating system's networking configuration. Python 3 is required for that test.
 

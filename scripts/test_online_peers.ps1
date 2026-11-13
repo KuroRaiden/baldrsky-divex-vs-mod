@@ -1,7 +1,8 @@
-param([switch]$AutoPunch,[switch]$Chat,[int]$LagMs=0,[int]$JitterMs=0,[int]$LossPercent=0)
+param([switch]$AutoPunch,[switch]$Chat,[int]$LagMs=0,[int]$JitterMs=0,[int]$LossPercent=0,[string]$BuildDirectory)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$build=Join-Path $root 'online-build'
+if(!$BuildDirectory){$BuildDirectory=Join-Path $root 'online-build'}
+$build=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $test=Join-Path $build 'test_online.exe'
 $token='0123456789abcdef0123456789abcdef'
 $endpoint='127.0.0.1:24764';$proxy=$h=$j=$null
