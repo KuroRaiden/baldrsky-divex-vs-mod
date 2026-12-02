@@ -1,7 +1,5 @@
 # Baldr Sky DiveX local VS mod
 
-Private collaboration workspace for KuroRaiden and armonte. Goal: two human players using two controllers, based on **Survival → Training**.
-
 ## Compatibility
 
 This mod and launcher target the original **BALDR SKY DiveX version 1.00** executable. Compatibility with later game patches is **not guaranteed**. The build and installer require the exact supported executable hashes; other versions may be rejected or behave incorrectly.
